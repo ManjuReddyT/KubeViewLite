@@ -1,8 +1,11 @@
+
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { fetchClusterData } from './services/kubectlService';
-import { ClusterState, ViewMode } from './types';
+import { ClusterState, ViewMode, AIConfig } from './types';
 import { OverviewPanel, NodesView, PodsTable, DeploymentsList, ServiceMap, EventsList, NetworkView, StorageView, AutomationView, CapacityView } from './components/DashboardComponents';
-import { IconSun, IconMoon, IconRefreshcw, IconShield, IconActivity, IconBox, IconServer, IconLayers, IconGlobe, IconClock, IconChevronDown, IconDatabase, IconZap, IconTrendingUp } from './components/Icons';
+import { IconSun, IconMoon, IconRefreshcw, IconShield, IconActivity, IconBox, IconServer, IconLayers, IconGlobe, IconClock, IconChevronDown, IconDatabase, IconZap, IconTrendingUp, IconSettings, IconMessageSquare } from './components/Icons';
+import { GlobalSettings } from './components/GlobalSettings';
+import { ChatWidget } from './components/ChatWidget';
 
 export default function App() {
   const [data, setData] = useState<ClusterState>({
@@ -27,6 +30,15 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [refreshInterval, setRefreshInterval] = useState<number>(10000);
   const [selectedNamespace, setSelectedNamespace] = useState<string>('all');
+  
+  // Settings & AI State
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [chatEnabled, setChatEnabled] = useState(true);
+  const [aiConfig, setAiConfig] = useState<AIConfig>({
+      provider: 'ollama',
+      ollamaUrl: 'http://localhost:11434',
+      ollamaModel: 'llama3'
+  });
 
   // Initialize Dark Mode based on system preference
   useEffect(() => {
@@ -84,7 +96,7 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-300">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-300 relative">
       
       {/* Safety Banner */}
       <div className="bg-indigo-600 text-white px-4 py-1 text-xs font-bold text-center flex items-center justify-center gap-2">
@@ -156,6 +168,14 @@ export default function App() {
                 title="Refresh Data Now"
             >
                 <IconRefreshcw className="w-5 h-5" />
+            </button>
+
+             <button
+              onClick={() => setIsSettingsOpen(true)}
+              className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-slate-500 dark:text-slate-400"
+              title="Global Settings"
+            >
+              <IconSettings className="w-5 h-5" />
             </button>
 
             <button
@@ -266,6 +286,23 @@ export default function App() {
             </div>
         )}
       </main>
+
+      {/* Global Modals */}
+      <GlobalSettings 
+        isOpen={isSettingsOpen} 
+        onClose={() => setIsSettingsOpen(false)} 
+        config={aiConfig}
+        onUpdateConfig={setAiConfig}
+        chatEnabled={chatEnabled}
+        onToggleChat={setChatEnabled}
+      />
+      
+      <ChatWidget 
+        isOpen={chatEnabled}
+        config={aiConfig}
+        clusterState={data}
+      />
+
     </div>
   );
 }

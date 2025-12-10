@@ -252,3 +252,17 @@ export interface ClusterState {
 }
 
 export type ViewMode = 'overview' | 'nodes' | 'workloads' | 'capacity' | 'network' | 'storage' | 'automation' | 'events';
+
+// AI Interfaces
+export interface AIConfig {
+    provider: 'gemini' | 'ollama' | 'heuristic';
+    ollamaUrl?: string;
+    ollamaModel?: string;
+    geminiKey?: string; // Kept for type compatibility, though unused in favor of env
+}
+
+export interface ChatMessage {
+    role: 'user' | 'assistant' | 'system';
+    content: string;
+    timestamp: number;
+}
