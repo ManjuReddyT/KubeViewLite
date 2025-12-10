@@ -1,0 +1,5 @@
+{
+  "name": "KubeView Lite",
+  "description": "A beautiful, read-only Kubernetes cluster dashboard for visualizing nodes, pods, and resources in real-time.",
+  "requestFramePermissions": []
+}
