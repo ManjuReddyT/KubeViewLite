@@ -70,6 +70,15 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({
             
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
                 <button 
+                  onClick={() => onUpdateConfig({ ...config, provider: 'ollama' })}
+                  className={`flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-all ${config.provider === 'ollama' ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/20' : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'}`}
+                >
+                    <IconHardDrive className="w-6 h-6 mb-2 text-indigo-600 dark:text-indigo-400" />
+                    <span className="font-bold text-sm text-slate-800 dark:text-white">Ollama (Local)</span>
+                    <span className="text-[10px] text-slate-500">Privacy Focused (Default)</span>
+                </button>
+                
+                <button 
                   onClick={() => onUpdateConfig({ ...config, provider: 'gemini' })}
                   className={`flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-all ${config.provider === 'gemini' ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20' : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'}`}
                 >
@@ -77,14 +86,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({
                     <span className="font-bold text-sm text-slate-800 dark:text-white">Google Gemini</span>
                     <span className="text-[10px] text-slate-500">Cloud Performance</span>
                 </button>
-                <button 
-                  onClick={() => onUpdateConfig({ ...config, provider: 'ollama' })}
-                  className={`flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-all ${config.provider === 'ollama' ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-900/20' : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'}`}
-                >
-                    <IconHardDrive className="w-6 h-6 mb-2 text-indigo-600 dark:text-indigo-400" />
-                    <span className="font-bold text-sm text-slate-800 dark:text-white">Ollama (Local)</span>
-                    <span className="text-[10px] text-slate-500">Privacy Focused</span>
-                </button>
+                
                 <button 
                   onClick={() => onUpdateConfig({ ...config, provider: 'heuristic' })}
                   className={`flex flex-col items-center justify-center p-4 rounded-xl border-2 transition-all ${config.provider === 'heuristic' ? 'border-slate-500 bg-slate-100 dark:bg-slate-800' : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'}`}
