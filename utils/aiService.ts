@@ -2,10 +2,6 @@
 import { ClusterState, AIConfig, ChatMessage } from '../types';
 import { GoogleGenAI } from "@google/genai";
 
-// Initialize Gemini Client
-// Requires process.env.API_KEY to be set
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-
 // Heuristic fallback responses
 const HEURISTIC_RESPONSES = {
     default: "I'm running in heuristic mode. I can help you find basic information, but I can't analyze complex issues. Try connecting to Gemini or Ollama.",
@@ -67,6 +63,16 @@ export async function sendMessageToAI(
 
     if (config.provider === 'gemini') {
         try {
+            // Check for API Key safely to prevent crashes in environments where process is undefined
+            // @ts-ignore
+            if (typeof process === 'undefined' || !process.env || !process.env.API_KEY) {
+                return "Error: Gemini API Key is missing. Please ensure process.env.API_KEY is configured.";
+            }
+
+            // Initialize client lazily only when needed
+            // @ts-ignore
+            const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+
             // Using the requested model: gemini-3-pro-preview
             const response = await ai.models.generateContent({
                 model: 'gemini-3-pro-preview',
