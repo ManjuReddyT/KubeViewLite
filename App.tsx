@@ -1,8 +1,8 @@
 
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
-import { fetchClusterData } from './services/kubectlService';
+import { fetchClusterData, switchContext } from './services/kubectlService';
 import { ClusterState, ViewMode, AIConfig } from './types';
-import { OverviewPanel, NodesView, PodsTable, DeploymentsList, ServiceMap, EventsList, NetworkView, StorageView, AutomationView, CapacityView } from './components/DashboardComponents';
+import { OverviewPanel, NodesView, PodsTable, DeploymentsTable, ServiceMap, EventsList, NetworkView, StorageView, AutomationView, CapacityView } from './components/DashboardComponents';
 import { IconSun, IconMoon, IconRefreshcw, IconShield, IconActivity, IconBox, IconServer, IconLayers, IconGlobe, IconClock, IconChevronDown, IconDatabase, IconZap, IconTrendingUp, IconSettings, IconMessageSquare } from './components/Icons';
 import { GlobalSettings } from './components/GlobalSettings';
 import { ChatWidget } from './components/ChatWidget';
@@ -10,6 +10,7 @@ import { ChatWidget } from './components/ChatWidget';
 export default function App() {
   const [data, setData] = useState<ClusterState>({
     context: '',
+    availableContexts: [],
     nodes: [],
     pods: [],
     deployments: [],
@@ -28,7 +29,7 @@ export default function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('overview');
   const [darkMode, setDarkMode] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [refreshInterval, setRefreshInterval] = useState<number>(10000);
+  const [refreshInterval, setRefreshInterval] = useState<number>(60000); // Default to 1m (60000ms)
   const [selectedNamespace, setSelectedNamespace] = useState<string>('all');
   
   // Settings & AI State
@@ -73,6 +74,21 @@ export default function App() {
     }
   }, [loadData, refreshInterval]);
 
+  // Handle Context Switch
+  const handleContextChange = async (newContext: string) => {
+      setRefreshing(true);
+      const success = await switchContext(newContext);
+      if (success) {
+          // Add small delay for kubectl to settle
+          setTimeout(() => {
+            loadData();
+          }, 500);
+      } else {
+          setRefreshing(false);
+          alert("Failed to switch context. Check console for details.");
+      }
+  };
+
   // Extract unique namespaces
   const namespaces = useMemo(() => {
     const ns = new Set<string>();
@@ -115,7 +131,19 @@ export default function App() {
               <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white hidden sm:block">
                 KubeView <span className="text-blue-500 font-light">Lite</span>
               </h1>
-              {data.context && <div className="text-[10px] text-slate-400 font-mono">ctx: {data.context}</div>}
+              <div className="flex items-center gap-1 mt-0.5">
+                  <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">Ctx:</span>
+                  <select 
+                      value={data.context}
+                      onChange={(e) => handleContextChange(e.target.value)}
+                      className="bg-transparent text-[10px] font-mono text-slate-600 dark:text-slate-300 border-none p-0 cursor-pointer focus:ring-0 hover:text-blue-500"
+                  >
+                      {data.availableContexts.map(ctx => (
+                          <option key={ctx} value={ctx}>{ctx}</option>
+                      ))}
+                      {data.availableContexts.length === 0 && <option value={data.context}>{data.context}</option>}
+                  </select>
+              </div>
             </div>
           </div>
 
@@ -153,10 +181,10 @@ export default function App() {
                 className="bg-transparent text-xs font-medium border-none focus:ring-0 text-slate-700 dark:text-slate-300 cursor-pointer appearance-none pr-4 outline-none min-w-[3rem]"
               >
                 <option value={0}>Off</option>
-                <option value={5000}>5s</option>
                 <option value={10000}>10s</option>
                 <option value={30000}>30s</option>
                 <option value={60000}>1m</option>
+                <option value={300000}>5m</option>
               </select>
               <IconChevronDown className="w-3 h-3 text-slate-400 absolute right-2 pointer-events-none" />
             </div>
@@ -230,7 +258,7 @@ export default function App() {
                     <>
                         <OverviewPanel state={data} namespaceFilter={selectedNamespace} />
                         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-                            <DeploymentsList 
+                            <DeploymentsTable 
                                 deployments={data.deployments} 
                                 pods={data.pods} 
                                 metrics={data.podMetrics}
@@ -246,7 +274,7 @@ export default function App() {
                 
                 {viewMode === 'workloads' && (
                     <div className="space-y-6">
-                        <DeploymentsList 
+                        <DeploymentsTable 
                             deployments={data.deployments} 
                             pods={data.pods} 
                             metrics={data.podMetrics}

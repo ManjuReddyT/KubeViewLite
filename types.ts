@@ -236,6 +236,7 @@ export interface PodMetrics {
 // App State Interfaces
 export interface ClusterState {
   context: string;
+  availableContexts: string[];
   nodes: K8sNode[];
   pods: K8sPod[];
   deployments: K8sDeployment[];

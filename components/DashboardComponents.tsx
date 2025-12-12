@@ -1,3 +1,4 @@
+
 import React, { useMemo, useState, useEffect } from 'react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, BarChart, Bar, Legend, ReferenceLine } from 'recharts';
 import { ClusterState, K8sNode, K8sPod, K8sDeployment, K8sService, K8sEvent, NodeMetrics, PodMetrics, K8sPVC, K8sCronJob, K8sHPA } from '../types';
@@ -70,30 +71,6 @@ const matchLabels = (selector: Record<string, string> | undefined, labels: Recor
   return true;
 };
 
-const aggregateDeploymentMetrics = (deployment: K8sDeployment, allPods: K8sPod[], allMetrics: PodMetrics[]) => {
-    const relevantPods = allPods.filter(p => 
-        p.metadata.namespace === deployment.metadata.namespace && 
-        matchLabels(deployment.spec.selector.matchLabels, p.metadata.labels)
-    );
-
-    let totalCpuUsage = 0; // millicores
-    let totalMemUsage = 0; // MiB
-
-    relevantPods.forEach(pod => {
-        const metric = allMetrics.find(m => m.name === pod.metadata.name && m.namespace === pod.metadata.namespace);
-        if (metric) {
-            totalCpuUsage += parseCpu(metric.cpu);
-            totalMemUsage += parseMem(metric.memory);
-        }
-    });
-    
-    return {
-        podsCount: relevantPods.length,
-        cpuUsage: totalCpuUsage,
-        memUsage: totalMemUsage,
-    };
-};
-
 const generateMockHistory = (currentCpu: number, currentMem: number) => {
   return Array.from({length: 30}).map((_, i) => {
       const noise = Math.random() * 0.4 - 0.2; 
@@ -103,6 +80,22 @@ const generateMockHistory = (currentCpu: number, currentMem: number) => {
           memory: Math.max(0, Math.round(currentMem * (1 + noise))),
       };
   });
+};
+
+const timeSince = (dateString: string) => {
+    const date = new Date(dateString);
+    const seconds = Math.floor((new Date().getTime() - date.getTime()) / 1000);
+    let interval = seconds / 31536000;
+    if (interval > 1) return Math.floor(interval) + "y";
+    interval = seconds / 2592000;
+    if (interval > 1) return Math.floor(interval) + "mo";
+    interval = seconds / 86400;
+    if (interval > 1) return Math.floor(interval) + "d";
+    interval = seconds / 3600;
+    if (interval > 1) return Math.floor(interval) + "h";
+    interval = seconds / 60;
+    if (interval > 1) return Math.floor(interval) + "m";
+    return Math.floor(seconds) + "s";
 };
 
 // --- Sub-Views ---
@@ -273,173 +266,130 @@ export const NodesView = ({ nodes, metrics }: { nodes: K8sNode[], metrics: NodeM
   );
 };
 
-export const DeploymentsList = ({ deployments, pods, metrics, hpas, namespaceFilter }: { deployments: K8sDeployment[], pods: K8sPod[], metrics: PodMetrics[], hpas: K8sHPA[], namespaceFilter: string }) => {
+export const DeploymentsTable = ({ deployments, pods, metrics, hpas, namespaceFilter }: { deployments: K8sDeployment[], pods: K8sPod[], metrics: PodMetrics[], hpas: K8sHPA[], namespaceFilter: string }) => {
     
-    const filteredDeployments = useMemo(() => {
-        return deployments.filter(d => namespaceFilter === 'all' || d.metadata.namespace === namespaceFilter);
-    }, [deployments, namespaceFilter]);
+    const [filter, setFilter] = useState('');
+    const [expandedId, setExpandedId] = useState<string | null>(null);
 
-    const [expandedDepId, setExpandedDepId] = useState<string | null>(null);
+    const filteredDeployments = useMemo(() => {
+        let result = deployments;
+        if (namespaceFilter !== 'all') {
+            result = result.filter(d => d.metadata.namespace === namespaceFilter);
+        }
+        return result.filter(d => d.metadata.name.toLowerCase().includes(filter.toLowerCase()));
+    }, [deployments, namespaceFilter, filter]);
 
     return (
-    <div className="grid grid-cols-1 gap-6 mb-8">
-        {filteredDeployments.map(d => {
-            const stats = aggregateDeploymentMetrics(d, pods, metrics);
-            const hpa = hpas.find(h => h.metadata.namespace === d.metadata.namespace && h.spec.scaleTargetRef.name === d.metadata.name);
-
-            // Validation Checks (SRE Best Practices)
-            const missingLimits = d.spec.template.spec.containers.some(c => !c.resources?.limits?.cpu || !c.resources?.limits?.memory);
-            const missingProbes = d.spec.template.spec.containers.some(c => !c.livenessProbe || !c.readinessProbe);
-
-            const hpaCpuTarget = hpa?.spec.metrics?.find(m => m.resource?.name === 'cpu')?.resource?.target?.averageUtilization;
-            const cpuHeuristicMax = Math.max(stats.cpuUsage * 2, 1000 * stats.podsCount); 
-            const cpuPercent = cpuHeuristicMax > 0 ? (stats.cpuUsage / cpuHeuristicMax) * 100 : 0;
-            const memHeuristicMax = Math.max(stats.memUsage * 2, 1024 * stats.podsCount);
-            const memPercent = memHeuristicMax > 0 ? (stats.memUsage / memHeuristicMax) * 100 : 0;
-            
-            const isExpanded = expandedDepId === d.metadata.uid;
-
-            return (
-            <Card key={d.metadata.uid} className="p-0">
-                <div className="p-5">
-                    <div className="flex justify-between items-start mb-4">
-                        <div className="flex items-start gap-3">
-                             <div className="p-2 bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 rounded-lg">
-                                <IconLayers className="w-6 h-6" />
-                             </div>
-                             <div>
-                                <h4 className="font-bold text-slate-800 dark:text-white text-lg">{d.metadata.name}</h4>
-                                <div className="flex flex-wrap gap-2 mt-1">
-                                    <span className="text-xs bg-slate-100 dark:bg-slate-700 px-2 py-0.5 rounded text-slate-500 dark:text-slate-400 font-mono">ns: {d.metadata.namespace}</span>
-                                    {hpa && <span className="text-xs bg-purple-100 dark:bg-purple-900/30 px-2 py-0.5 rounded text-purple-600 dark:text-purple-300 font-bold flex items-center gap-1"><IconZap className="w-3 h-3"/> HPA Enabled</span>}
-                                    {missingLimits && <span className="text-xs bg-red-100 dark:bg-red-900/30 px-2 py-0.5 rounded text-red-600 dark:text-red-300 font-bold flex items-center gap-1">No Limits</span>}
-                                    {missingProbes && <span className="text-xs bg-orange-100 dark:bg-orange-900/30 px-2 py-0.5 rounded text-orange-600 dark:text-orange-300 font-bold flex items-center gap-1">No Probes</span>}
-                                </div>
-                             </div>
-                        </div>
-                        <div className="text-right">
-                            <div className="text-2xl font-bold text-slate-800 dark:text-white">
-                                {d.status.readyReplicas || 0} <span className="text-sm font-normal text-slate-400">/ {d.spec.replicas}</span>
-                            </div>
-                            <div className="text-xs text-slate-500 uppercase font-semibold">Replicas</div>
-                        </div>
-                    </div>
-
-                    {/* Progress & HPA Stats */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mt-6">
-                        <div className="space-y-4">
-                            <div>
-                                <div className="flex justify-between items-end mb-1">
-                                    <span className="text-xs font-medium text-slate-500">Replica Status</span>
-                                    <span className="text-xs text-slate-400">{((d.status.readyReplicas || 0) / d.spec.replicas * 100).toFixed(0)}% Ready</span>
-                                </div>
-                                <div className="w-full bg-slate-100 dark:bg-slate-700 rounded-full h-1.5">
-                                    <div className="bg-emerald-500 h-1.5 rounded-full" style={{ width: `${(d.status.readyReplicas || 0) / d.spec.replicas * 100}%` }}></div>
-                                </div>
-                            </div>
-                            {hpa && (
-                                <div className="grid grid-cols-3 gap-2 text-center bg-purple-50 dark:bg-purple-900/10 p-2 rounded text-xs border border-purple-100 dark:border-purple-800/30">
-                                    <div><div className="text-slate-400">Min Pods</div><div className="font-bold text-purple-700 dark:text-purple-300">{hpa.spec.minReplicas || 1}</div></div>
-                                    <div><div className="text-slate-400">Max Pods</div><div className="font-bold text-purple-700 dark:text-purple-300">{hpa.spec.maxReplicas}</div></div>
-                                    <div><div className="text-slate-400">Current</div><div className="font-bold text-purple-700 dark:text-purple-300">{hpa.status.currentReplicas}</div></div>
-                                </div>
-                            )}
-                        </div>
+    <Card className="flex flex-col h-full mb-8">
+        <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row justify-between items-center gap-4">
+            <h3 className="font-semibold text-lg flex items-center gap-2">
+                <IconLayers className="w-5 h-5 text-emerald-500" />
+                Deployments
+            </h3>
+            <div className="relative w-full sm:w-64">
+                <IconSearch className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+                <input 
+                    type="text" 
+                    placeholder="Search deployments..." 
+                    className="w-full pl-9 pr-4 py-2 text-sm border border-slate-200 dark:border-slate-600 rounded-md bg-slate-50 dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:text-white"
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                />
+            </div>
+        </div>
+        <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+                <thead className="bg-slate-50 dark:bg-slate-900/50 text-slate-500 dark:text-slate-400 uppercase text-xs font-semibold">
+                    <tr>
+                        <th className="px-6 py-3">Status</th>
+                        <th className="px-6 py-3">Name</th>
+                        <th className="px-6 py-3">Ready</th>
+                        <th className="px-6 py-3">Up-to-date</th>
+                        <th className="px-6 py-3">Age</th>
+                        <th className="px-6 py-3 text-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-700">
+                    {filteredDeployments.map(d => {
+                        const isExpanded = expandedId === d.metadata.uid;
+                        const readyPercent = (d.status.readyReplicas || 0) / d.spec.replicas * 100;
+                        const age = timeSince(d.metadata.creationTimestamp);
                         
-                        <div className="space-y-3">
-                             {/* CPU Usage */}
-                             <div>
-                                <div className="flex justify-between items-end mb-1">
-                                    <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Total CPU Usage</span>
-                                    <div className="text-right">
-                                        <span className="text-xs font-mono font-bold text-slate-700 dark:text-slate-200">{stats.cpuUsage}m</span>
-                                        {hpaCpuTarget && <span className="text-[10px] text-slate-400 ml-1">(Target: {hpaCpuTarget}%)</span>}
-                                    </div>
-                                </div>
-                                <div className="w-full bg-slate-100 dark:bg-slate-900/50 h-1.5 rounded-full overflow-hidden">
-                                   <div className={`h-full rounded-full ${cpuPercent > 70 ? 'bg-orange-500' : 'bg-blue-500'}`} style={{ width: `${Math.min(cpuPercent, 100)}%` }}></div>
-                                </div>
-                             </div>
-
-                             {/* Memory Usage */}
-                             <div>
-                                <div className="flex justify-between items-end mb-1">
-                                    <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Total Memory Usage</span>
-                                    <span className="text-xs font-mono font-bold text-slate-700 dark:text-slate-200">{Math.round(stats.memUsage)}Mi</span>
-                                </div>
-                                <div className="w-full bg-slate-100 dark:bg-slate-900/50 h-1.5 rounded-full overflow-hidden">
-                                   <div className={`h-full rounded-full ${memPercent > 70 ? 'bg-orange-500' : 'bg-indigo-500'}`} style={{ width: `${Math.min(memPercent, 100)}%` }}></div>
-                                </div>
-                             </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div 
-                    onClick={() => setExpandedDepId(isExpanded ? null : d.metadata.uid)}
-                    className="bg-slate-50 dark:bg-slate-900/30 border-t border-slate-100 dark:border-slate-700 px-5 py-2 flex justify-center cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                >
-                    <IconChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
-                </div>
-
-                {isExpanded && (
-                    <div className="p-5 border-t border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/20">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                            <div>
-                                <h5 className="text-xs font-bold uppercase text-slate-400 mb-3 flex items-center gap-2"><IconSettings className="w-3 h-3"/> Update Strategy</h5>
-                                <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded p-3 text-sm">
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <div className="text-slate-500">Type:</div>
-                                        <div className="font-mono">{d.spec.strategy?.type || 'RollingUpdate'}</div>
-                                        {d.spec.strategy?.type === 'RollingUpdate' && (
-                                            <>
-                                                <div className="text-slate-500">Max Surge:</div>
-                                                <div className="font-mono">{d.spec.strategy?.rollingUpdate?.maxSurge || '25%'}</div>
-                                                <div className="text-slate-500">Max Unavailable:</div>
-                                                <div className="font-mono">{d.spec.strategy?.rollingUpdate?.maxUnavailable || '25%'}</div>
-                                            </>
-                                        )}
-                                    </div>
-                                </div>
-                            </div>
-                            <div>
-                                <h5 className="text-xs font-bold uppercase text-slate-400 mb-3 flex items-center gap-2"><IconBox className="w-3 h-3"/> Container Spec</h5>
-                                <div className="space-y-2">
-                                    {d.spec.template.spec.containers.map((c, idx) => (
-                                        <div key={idx} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded p-3 text-sm">
-                                            <div className="font-bold text-slate-700 dark:text-slate-200 mb-1 flex justify-between">
-                                                {c.name}
-                                                <div className="flex gap-1">
-                                                    {!c.livenessProbe && <span className="text-[10px] text-red-500 bg-red-50 dark:bg-red-900/20 px-1 rounded">No Liveness</span>}
-                                                    {!c.readinessProbe && <span className="text-[10px] text-orange-500 bg-orange-50 dark:bg-orange-900/20 px-1 rounded">No Readiness</span>}
+                        return (
+                            <React.Fragment key={d.metadata.uid}>
+                                <tr className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors ${isExpanded ? 'bg-slate-50 dark:bg-slate-800/50' : ''}`}>
+                                    <td className="px-6 py-4">
+                                        <div className="flex items-center gap-2">
+                                            <div className={`w-2.5 h-2.5 rounded-full ${readyPercent === 100 ? 'bg-green-500' : 'bg-orange-500 animate-pulse'}`}></div>
+                                            <span className="text-xs text-slate-500 hidden sm:inline">{readyPercent === 100 ? 'Healthy' : 'Updating'}</span>
+                                        </div>
+                                    </td>
+                                    <td className="px-6 py-4">
+                                        <div className="font-medium text-slate-700 dark:text-slate-200">{d.metadata.name}</div>
+                                        <div className="text-xs text-slate-400">{d.metadata.namespace}</div>
+                                    </td>
+                                    <td className="px-6 py-4">
+                                        <div className="flex items-center gap-2">
+                                            <span className="font-mono text-slate-700 dark:text-slate-200">{d.status.readyReplicas || 0}/{d.spec.replicas}</span>
+                                        </div>
+                                    </td>
+                                    <td className="px-6 py-4 text-slate-500 dark:text-slate-400">{d.status.updatedReplicas || 0}</td>
+                                    <td className="px-6 py-4 text-slate-500 dark:text-slate-400 text-xs">{age}</td>
+                                    <td className="px-6 py-4 text-right">
+                                        <button 
+                                            onClick={() => setExpandedId(isExpanded ? null : d.metadata.uid)}
+                                            className="p-1 hover:bg-slate-200 dark:hover:bg-slate-700 rounded transition-colors text-slate-500"
+                                        >
+                                            {isExpanded ? <IconChevronUp className="w-4 h-4"/> : <IconChevronDown className="w-4 h-4"/>}
+                                        </button>
+                                    </td>
+                                </tr>
+                                {isExpanded && (
+                                    <tr className="bg-slate-50/50 dark:bg-slate-900/30">
+                                        <td colSpan={6} className="px-6 py-4">
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                                                <div>
+                                                    <h4 className="font-bold text-slate-500 text-xs uppercase mb-2">Container Specs</h4>
+                                                    {d.spec.template.spec.containers.map((c, idx) => (
+                                                        <div key={idx} className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded p-3 mb-2">
+                                                            <div className="font-mono font-bold text-slate-700 dark:text-slate-200 mb-1">{c.name}</div>
+                                                            <div className="text-xs text-slate-500 mb-1">{c.image}</div>
+                                                            <div className="flex gap-4 text-xs">
+                                                                <span className="text-slate-400">Limits: {c.resources?.limits?.cpu || '-'} / {c.resources?.limits?.memory || '-'}</span>
+                                                                <span className="text-slate-400">Requests: {c.resources?.requests?.cpu || '-'} / {c.resources?.requests?.memory || '-'}</span>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                                <div>
+                                                     <h4 className="font-bold text-slate-500 text-xs uppercase mb-2">Strategy & HPA</h4>
+                                                     <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded p-3">
+                                                         <div className="grid grid-cols-2 gap-y-2 text-xs">
+                                                             <span className="text-slate-400">Type:</span>
+                                                             <span className="font-mono">{d.spec.strategy?.type}</span>
+                                                             <span className="text-slate-400">Match Label:</span>
+                                                             <span className="font-mono truncate">{JSON.stringify(d.spec.selector.matchLabels)}</span>
+                                                         </div>
+                                                     </div>
                                                 </div>
                                             </div>
-                                            <div className="text-xs text-slate-500 font-mono mb-2">{c.image}</div>
-                                            <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-                                                <span className="text-slate-400">CPU Req:</span>
-                                                <span className="font-mono text-right">{c.resources?.requests?.cpu || '-'}</span>
-                                                <span className="text-slate-400">Mem Req:</span>
-                                                <span className="font-mono text-right">{c.resources?.requests?.memory || '-'}</span>
-                                                <span className="text-slate-400">Limits:</span>
-                                                <span className={`font-mono text-right ${!c.resources?.limits ? 'text-red-500' : ''}`}>
-                                                    {c.resources?.limits?.cpu || '-'} / {c.resources?.limits?.memory || '-'}
-                                                </span>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                )}
-            </Card>
-        );})}
-        {filteredDeployments.length === 0 && (
-             <div className="col-span-full text-center py-12 text-slate-500 dark:text-slate-400 italic">
-                {namespaceFilter !== 'all' ? `No deployments found in namespace "${namespaceFilter}"` : 'No deployments found.'}
-             </div>
-        )}
-    </div>
+                                        </td>
+                                    </tr>
+                                )}
+                            </React.Fragment>
+                        );
+                    })}
+                    {filteredDeployments.length === 0 && (
+                        <tr>
+                            <td colSpan={6} className="text-center py-12 text-slate-500 dark:text-slate-400 italic">
+                                {namespaceFilter !== 'all' ? `No deployments found in namespace "${namespaceFilter}"` : 'No deployments found.'}
+                            </td>
+                        </tr>
+                    )}
+                </tbody>
+            </table>
+        </div>
+    </Card>
     );
 };
 
@@ -634,7 +584,7 @@ export const PodsTable = ({ pods, metrics, deployments, namespaceFilter }: { pod
       <div className="p-4 border-b border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row justify-between items-center gap-4">
         <h3 className="font-semibold text-lg flex items-center gap-2">
             <IconBox className="w-5 h-5 text-purple-500" />
-            Workloads & Pods
+            Pods
         </h3>
         <div className="relative w-full sm:w-64">
             <IconSearch className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />

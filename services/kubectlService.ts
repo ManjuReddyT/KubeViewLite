@@ -1,4 +1,5 @@
 
+
 import { ClusterState, K8sCronJob, K8sDeployment, K8sEvent, K8sHPA, K8sList, K8sNode, K8sPod, K8sPVC, K8sService, NodeMetrics, PodMetrics } from "../types";
 
 const API_ENDPOINT = '/api/kubectl';
@@ -15,17 +16,18 @@ const ALLOWED_STATIC_COMMANDS = [
   "kubectl get events --all-namespaces --sort-by='.lastTimestamp' -o json",
   'kubectl top nodes',
   'kubectl top pods --all-namespaces',
-  'kubectl config current-context'
+  'kubectl config current-context',
+  'kubectl config get-contexts -o name'
 ];
 
 async function fetchKubectl(command: string): Promise<any> {
-  // Client-side Allowlist check (Mirroring backend logic roughly)
+  // Client-side Allowlist check
   const isStatic = ALLOWED_STATIC_COMMANDS.includes(command);
   const isLogs = command.startsWith('kubectl logs');
+  const isCtxSwitch = command.startsWith('kubectl config use-context');
   
-  if (!isStatic && !isLogs) {
+  if (!isStatic && !isLogs && !isCtxSwitch) {
     console.warn(`Command blocked by client-side allowlist: ${command}`);
-    // Return empty result instead of throwing to allow other requests to proceed in Promise.all
     return getMockData(command);
   }
 
@@ -55,6 +57,16 @@ async function fetchKubectl(command: string): Promise<any> {
 
 export const fetchPodLogs = async (namespace: string, podName: string): Promise<string> => {
     return fetchKubectl(`kubectl logs -n ${namespace} ${podName} --tail=100`);
+};
+
+export const switchContext = async (contextName: string): Promise<boolean> => {
+    try {
+        await fetchKubectl(`kubectl config use-context ${contextName}`);
+        return true;
+    } catch (e) {
+        console.error("Failed to switch context", e);
+        return false;
+    }
 };
 
 // --- Metrics Parsers ---
@@ -94,7 +106,7 @@ function parsePodMetrics(output: string): PodMetrics[] {
 
 export const fetchClusterData = async (): Promise<Partial<ClusterState>> => {
   try {
-    const [nodesRes, podsRes, deployRes, svcRes, pvcRes, cronRes, hpaRes, eventsRes, nodeMetRes, podMetRes, ctxRes] = await Promise.all([
+    const [nodesRes, podsRes, deployRes, svcRes, pvcRes, cronRes, hpaRes, eventsRes, nodeMetRes, podMetRes, ctxRes, contextsListRes] = await Promise.all([
       fetchKubectl('kubectl get nodes -o json'),
       fetchKubectl('kubectl get pods --all-namespaces -o json'),
       fetchKubectl('kubectl get deployments --all-namespaces -o json'),
@@ -105,10 +117,19 @@ export const fetchClusterData = async (): Promise<Partial<ClusterState>> => {
       fetchKubectl("kubectl get events --all-namespaces --sort-by='.lastTimestamp' -o json"),
       fetchKubectl('kubectl top nodes'),
       fetchKubectl('kubectl top pods --all-namespaces'),
-      fetchKubectl('kubectl config current-context')
+      fetchKubectl('kubectl config current-context'),
+      fetchKubectl('kubectl config get-contexts -o name')
     ]);
 
-    // Use optional chaining (?.) to prevent crashes if mock data returns null/undefined
+    // Parse available contexts
+    let availableContexts: string[] = [];
+    if (typeof contextsListRes === 'string') {
+        availableContexts = contextsListRes.trim().split('\n').filter(Boolean);
+    } else if (Array.isArray(contextsListRes)) {
+        // Mock data fallback usually returns object or string, handle edge case
+        availableContexts = ['minikube-demo', 'prod-cluster', 'staging'];
+    }
+
     return {
       nodes: (nodesRes as K8sList<K8sNode>)?.items || [],
       pods: (podsRes as K8sList<K8sPod>)?.items || [],
@@ -121,6 +142,7 @@ export const fetchClusterData = async (): Promise<Partial<ClusterState>> => {
       nodeMetrics: typeof nodeMetRes === 'string' ? parseNodeMetrics(nodeMetRes) : [],
       podMetrics: typeof podMetRes === 'string' ? parsePodMetrics(podMetRes) : [],
       context: typeof ctxRes === 'string' ? ctxRes.trim() : 'demo-context',
+      availableContexts: availableContexts.length ? availableContexts : ['demo-context'],
       error: null,
       lastUpdated: new Date()
     };
@@ -138,6 +160,14 @@ export const fetchClusterData = async (): Promise<Partial<ClusterState>> => {
 function getMockData(command: string): any {
   return new Promise((resolve) => {
     setTimeout(() => {
+      // 0. Context Switching (Mock)
+      if (command.includes('config use-context')) {
+          return resolve("Switched to context " + command.split(' ').pop());
+      }
+      if (command.includes('config get-contexts')) {
+          return resolve("minikube-demo\nproduction-aws\nstaging-gcp");
+      }
+
       // 1. Context
       if(command.includes('config current-context')) {
          return resolve('minikube-demo');
@@ -238,7 +268,7 @@ function getMockData(command: string): any {
         return resolve({
             items: [
                 { 
-                    metadata: { name: 'frontend-app', uid: 'd1', namespace: 'default', labels: { app: 'frontend' } }, 
+                    metadata: { name: 'frontend-app', uid: 'd1', namespace: 'default', labels: { app: 'frontend' }, creationTimestamp: new Date(Date.now() - 10000000).toISOString() }, 
                     spec: { 
                         replicas: 3, 
                         strategy: { type: 'RollingUpdate', rollingUpdate: { maxSurge: '25%', maxUnavailable: '25%' } },
@@ -248,7 +278,7 @@ function getMockData(command: string): any {
                     status: { replicas: 3, readyReplicas: 3, availableReplicas: 3 } 
                 },
                 { 
-                    metadata: { name: 'redis-cache', uid: 'd2', namespace: 'default', labels: { app: 'redis' } }, 
+                    metadata: { name: 'redis-cache', uid: 'd2', namespace: 'default', labels: { app: 'redis' }, creationTimestamp: new Date(Date.now() - 20000000).toISOString() }, 
                     spec: { 
                         replicas: 1, 
                         selector: { matchLabels: { app: 'redis' } },
@@ -257,7 +287,7 @@ function getMockData(command: string): any {
                     status: { replicas: 1, readyReplicas: 1, availableReplicas: 1 } 
                 },
                 { 
-                    metadata: { name: 'payment-service', uid: 'd3', namespace: 'finance', labels: { app: 'payment' } }, 
+                    metadata: { name: 'payment-service', uid: 'd3', namespace: 'finance', labels: { app: 'payment' }, creationTimestamp: new Date(Date.now() - 5000000).toISOString() }, 
                     spec: { 
                         replicas: 2, 
                         selector: { matchLabels: { app: 'payment' } },

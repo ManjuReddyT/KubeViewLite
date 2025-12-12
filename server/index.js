@@ -10,7 +10,6 @@ app.use(cors());
 app.use(express.json());
 
 // Strict Allowlist (Must match frontend exactly)
-// Note: We use a regex check in the handler for logs to allow dynamic pod names
 const ALLOWED_STATIC_COMMANDS = [
   'kubectl get nodes -o json',
   'kubectl get pods --all-namespaces -o json',
@@ -22,7 +21,8 @@ const ALLOWED_STATIC_COMMANDS = [
   "kubectl get events --all-namespaces --sort-by='.lastTimestamp' -o json",
   'kubectl top nodes',
   'kubectl top pods --all-namespaces',
-  'kubectl config current-context'
+  'kubectl config current-context',
+  'kubectl config get-contexts -o name'
 ];
 
 app.post('/api/kubectl', (req, res) => {
@@ -31,11 +31,19 @@ app.post('/api/kubectl', (req, res) => {
   // 1. Security Check
   let isAllowed = ALLOWED_STATIC_COMMANDS.includes(command);
 
-  // Special handling for logs: strict regex to ensure no command injection
-  // Allows: kubectl logs -n [namespace] [podname] --tail=100
+  // Special handling for logs
   if (!isAllowed && command.startsWith('kubectl logs')) {
     const logRegex = /^kubectl logs -n [a-z0-9-]+ [a-z0-9-]+ --tail=100$/;
     if (logRegex.test(command)) {
+      isAllowed = true;
+    }
+  }
+
+  // Special handling for context switching
+  if (!isAllowed && command.startsWith('kubectl config use-context')) {
+    // Regex for typical kubernetes context names (alphanumeric, dots, dashes, underscores, @, :)
+    const ctxRegex = /^kubectl config use-context [a-zA-Z0-9_\-\.\@\:]+$/;
+    if (ctxRegex.test(command)) {
       isAllowed = true;
     }
   }
@@ -48,11 +56,8 @@ app.post('/api/kubectl', (req, res) => {
   console.log(`[Exec] ${command}`);
 
   // 2. Execute Command
-  // maxBuffer increased to 10MB to handle large cluster JSON outputs
   exec(command, { maxBuffer: 1024 * 1024 * 10 }, (error, stdout, stderr) => {
     if (error) {
-      // For logs, a non-zero exit code might just mean the pod is crashing, which is useful info.
-      // We return the stderr as the error details.
       console.error(`[Error] ${error.message}`);
       return res.status(500).json({ 
         error: 'Command execution failed', 
